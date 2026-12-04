@@ -10,12 +10,12 @@ How it works
 A breakout needs visits + 30 days of future visits >= 100,000, so what
 matters is not today's size but the *multiplier*: how many times a
 game's current daily visits its next 30 days will average. The program
-predicts log(multiplier) with a small gradient-boosted tree ensemble
-(60 depth-3 trees, fitted offline on the kit's 12 public practice
-snapshots, whose 30-day outcomes are known; see fit.py) and turns the
-prediction into a breakout probability with a normal tail:
-P = 1 - Phi((log(needed) - pred) / sigma). Games with P >= 0.20 are
-listed, likeliest first, at most 10.
+predicts log(multiplier) with a gradient-boosted tree ensemble (300
+depth-3 trees, learning rate 0.05, fitted offline on the kit's 12
+public practice snapshots, whose 30-day outcomes are known; see
+fit.py) and turns the prediction into a breakout probability with a
+normal tail: P = 1 - Phi((log(needed) - pred) / sigma). Games with
+P >= 0.20 are listed, likeliest first, at most 10.
 
 Two things the practice data taught us:
 

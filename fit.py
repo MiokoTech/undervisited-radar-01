@@ -4,8 +4,7 @@
 Reads the 12 public practice snapshots (examples/input/p01..p12.in) and
 their known 30-day outcomes (examples/reference/pXX.out, `outcomes` maps
 every game id to its visits after the 30 days). Writes weights.json: a
-small gradient-boosted regression ensemble that predicts
-log(multiplier), where
+gradient-boosted regression ensemble that predicts log(multiplier), where
 
     multiplier = (visits gained over the next 30 days) / (30 * last3)
     last3      = mean daily visits over the last 3 days of the snapshot
@@ -14,9 +13,11 @@ so a multiplier of 1 means the game keeps running at its recent pace for
 the next month. The ranking program (main.py) turns the prediction into
 a breakout probability with a normal tail and lists the likeliest games.
 
-Only numpy is used here, at fit time only. The shipped program itself
-(main.py) is standard library only and just walks the trees in
-weights.json.
+The ensemble is 300 depth-3 trees at learning rate 0.05, min_leaf 20,
+with an exact split search (every distinct feature value tried as a
+split) over the 38 shipped features. Only numpy is used here, at fit
+time only. The shipped program itself (main.py) is standard library
+only and just walks the trees in weights.json.
 
 Usage:
     python3 fit.py [kit-dir] [repo-dir]
@@ -31,6 +32,9 @@ import numpy as np
 
 TARGET_VISITS = 100_000
 ELIGIBLE_BELOW = 25_000
+
+N_TREES = 300
+LEARNING_RATE = 0.05
 
 FEATURES = [
     "log_last3", "log_last7", "log_mean14",
@@ -254,8 +258,9 @@ def _tree_predict(nodes, x):
         i = left if x[feat] <= thr else right
 
 
-def fit_ensemble(X, y, n_trees=60, depth=3, lr=0.1, min_leaf=20):
-    """Gradient boosting on squared loss; returns (base, trees)."""
+def fit_ensemble(X, y, n_trees=N_TREES, depth=3, lr=LEARNING_RATE,
+                 min_leaf=20):
+    """Gradient boosting on squared loss; returns (base, trees, sigma)."""
     base = float(y.mean())
     pred = np.full(len(y), base)
     trees = []
@@ -365,8 +370,9 @@ def loco_pick(cases, candidates):
         train = [r for c in cases if c["id"] != held["id"] for r in c["rows"]]
         X = np.array([r[1] for r in train], dtype=float)
         y = np.array([r[2] for r in train], dtype=float)
-        base, trees, sigma = fit_ensemble(X, y)
-        w = {"base": base, "lr": 0.1, "sigma": sigma,
+        base, trees, sigma = fit_ensemble(X, y, n_trees=N_TREES,
+                                          lr=LEARNING_RATE)
+        w = {"base": base, "lr": LEARNING_RATE, "sigma": sigma,
              "features": FEATURES, "trees": trees}
         for cand in candidates:
             thr, ss, gate = cand
@@ -409,11 +415,12 @@ def main():
     print("fit rows: %d (eligible games with a nonzero recent pace)"
           % len(rows))
 
-    base, trees, sigma = fit_ensemble(X, y)
+    base, trees, sigma = fit_ensemble(X, y, n_trees=N_TREES,
+                                      lr=LEARNING_RATE)
     n_nodes = sum(len(t) for t in trees)
     print("trees: %d, nodes: %d, residual sigma: %.4f"
           % (len(trees), n_nodes, sigma))
-    weights = {"base": base, "lr": 0.1, "sigma": sigma,
+    weights = {"base": base, "lr": LEARNING_RATE, "sigma": sigma,
                "sigma_scale": 1.3, "threshold": 0.15,
                "gate": {"drift": 0.98, "sump": 2.4, "maxp": 0.5},
                "features": FEATURES, "trees": trees}

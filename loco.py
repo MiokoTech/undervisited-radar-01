@@ -5,6 +5,9 @@ Fits a fresh ensemble on 11 practice snapshots, ranks the held-out
 one, and repeats for all 12. Reports the honest out-of-sample total
 for a few decision-constant sets so the shipped threshold/gate choice
 is not picked on in-sample scores alone.
+
+The ensemble here is the shipped one: 300 depth-3 trees, learning
+rate 0.05, min_leaf 20, exact-split search (fit_ensemble's defaults).
 """
 import os
 import sys
@@ -35,8 +38,9 @@ def main():
         train = [r for c in cases if c["id"] != held["id"] for r in c["rows"]]
         X = np.array([r[1] for r in train], dtype=float)
         y = np.array([r[2] for r in train], dtype=float)
-        base, trees, sigma = F.fit_ensemble(X, y)
-        w = {"base": base, "lr": 0.1, "sigma": sigma,
+        base, trees, sigma = F.fit_ensemble(X, y, n_trees=F.N_TREES,
+                                            lr=F.LEARNING_RATE)
+        w = {"base": base, "lr": F.LEARNING_RATE, "sigma": sigma,
              "features": F.FEATURES, "trees": trees}
         line = [held["id"]]
         for p in PARAMS:
