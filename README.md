@@ -16,7 +16,8 @@ https://make.fun/r/7v6ngb2n
 `main.py` (Python 3.13, standard library only) reads one snapshot JSON from
 `/input/<id>.in` and writes `{"ranked": [...]}` — at most 10 eligible game
 ids, likeliest first — to `/output/<id>.out`. One run per snapshot, about
-0.1 s, fully deterministic: the same input always writes the same bytes.
+0.05 s, fully deterministic: the same input always writes the same bytes
+(verified: two runs over all 13 public examples byte-identical).
 
 ## Approach
 
@@ -31,10 +32,20 @@ P(breakout) = 1 - Phi((log(needed multiplier) - predicted log multiplier) / sigm
 ```
 
 The predictor is a small gradient-boosted ensemble — 60 depth-3 regression
-trees, learning rate 0.1 — fitted offline on the kit's 12 public practice
-snapshots, whose 30-day outcomes are known. The fitted trees ship as
-plain JSON data in `weights.json` (38 features, 802 nodes, sigma 0.537).
-Games with P >= 0.15 are listed, likeliest first, at most 10.
+trees, learning rate 0.1, every distinct feature value tried as a split
+— fitted offline on the kit's 12 public practice snapshots, whose 30-day
+outcomes are known (`fit.py`, numpy at fit time only; the shipped program
+just walks the trees). The fitted trees ship as plain JSON data in
+`weights.json` (38 features, 744 nodes, sigma 0.529). Games with
+P >= 0.20 are listed, likeliest first, at most 10.
+
+The threshold, the sigma widening (1.3x), and the gate numbers were not
+picked on the scores the model gets on weeks it was fitted on. They were
+picked by leave-one-case-out validation: a fresh model per held-out week,
+same candidates, best held-out total wins. Picking on in-sample scores
+would reward constants that only look good because the trees memorised
+those weeks — the no-breakout gate most of all, since its whole job is
+the week nobody has seen yet.
 
 ## Signals
 
@@ -68,10 +79,17 @@ Some weeks nothing breaks out, and on those weeks any pick scores 0 while
 an empty list scores 1. The program answers with an empty list when all
 three hold: the platform is drifting down (established 25k+ games' last-7
 days / first-7-days visits < 0.98), the field looks weak (sum of breakout
-probabilities < 2.4), and no single game is convincing (best P < 0.5).
+probabilities < 2.4), and no single game is convincing (best P < 0.6).
 On the three public no-breakout weeks this fires correctly; on the one
 public normal week whose platform also drifted down (p06, drift 0.923)
-it stays off because that week's field is much stronger.
+it stays off because that week's field is much stronger (sum of P 3.38
+at the fitted sigma widening).
+
+The gate's numbers earned their keep in the leave-one-case-out check:
+with a coarser split search the held-out no-breakout weeks stopped
+firing the gate at all, which is what pushed the fit to try every
+distinct split value. The shipped gate fires on all three held-out
+no-breakout weeks too.
 
 ## Practice results
 
@@ -82,32 +100,35 @@ using the shipped model. The bar is 1.0 for ex1 and 0.4 for p01–p12.
 | case | week kind | breakouts | picks | score | bar |
 |------|-----------|-----------|-------|-------|-----|
 | ex1  | brief example | 1 | 1 | 1.00 | pass |
-| p01  | quiet   | 2 | 4 | 0.39 | miss |
-| p02  | quiet   | 2 | 4 | 0.39 | miss |
-| p03  | quiet   | 3 | 4 | 0.64 | pass |
-| p04  | normal  | 5 | 7 | 0.49 | pass |
-| p05  | normal  | 4 | 5 | 0.72 | pass |
-| p06  | normal  | 7 | 7 | 0.76 | pass |
-| p07  | viral   | 15 | 10 | 0.79 | pass |
-| p08  | viral   | 14 | 10 | 0.94 | pass |
-| p09  | viral   | 16 | 10 | 0.76 | pass |
+| p01  | quiet   | 2 | 2 | 0.61 | pass |
+| p02  | quiet   | 2 | 2 | 0.61 | pass |
+| p03  | quiet   | 3 | 2 | 0.77 | pass |
+| p04  | normal  | 5 | 4 | 0.65 | pass |
+| p05  | normal  | 4 | 3 | 0.83 | pass |
+| p06  | normal  | 7 | 6 | 0.64 | pass |
+| p07  | viral   | 15 | 10 | 0.86 | pass |
+| p08  | viral   | 14 | 10 | 0.93 | pass |
+| p09  | viral   | 16 | 10 | 0.83 | pass |
 | p10  | no-breakout | 0 | 0 | 1.00 | pass |
 | p11  | no-breakout | 0 | 0 | 1.00 | pass |
 | p12  | no-breakout | 0 | 0 | 1.00 | pass |
 
-Total 9.87 / 13, 11 of 13 pass their bar. The two misses (p01, p02) are
-quiet weeks where the first pick is a true breakout and the next three
-picks miss: a single correct first pick scores 1.00, four picks with one
-correct first scores 0.39.
+Total 10.74 / 13, 13 of 13 pass their bar (9.74 / 12 on the practice
+snapshots alone). The higher threshold (0.20 instead of the 0.15 a
+first cut suggested) is why the quiet weeks pick only 2 games instead
+of 4: with so few breakouts, extra picks cost more than they earn, and
+the held-out check agreed — the 0.20 threshold was the best of the
+candidates out-of-sample, not in-sample.
 
 Honest generalization estimate: leave-one-case-out validation (a fresh
-model per held-out week, same threshold and gate) gives 7.99 / 12 summed
+model per held-out week, same threshold and gate) gives 8.60 / 12 summed
 score with 11 of 12 passing at 0.4 — the shipped model was fit on all 12
 practice weeks, so its table above is in-sample and a little optimistic.
-The weak spot is quiet weeks (2–3 breakouts): with so few breakouts, one
-wrong pick high in the list costs a lot, and a few games in every snapshot
-are flat at the snapshot and only start rising inside the 30 days, which
-nothing in the data can show.
+The one held-out miss is p01 (0.23), a quiet week with only 2 breakouts:
+one wrong pick high in the list costs a lot when there are so few
+breakouts to find. A few games in every snapshot are also flat at the
+snapshot and only start rising inside the 30 days, which nothing in the
+data can show.
 
 ## How to run it
 
@@ -120,9 +141,18 @@ fresh `/output`, `python3 main.py` with no arguments. `weights.json` must
 sit next to `main.py`; if it cannot be read, the program falls back to a
 plain heuristic ranking instead of crashing.
 
+Reproduce the fit:
+
+```sh
+python3 fit.py <kit-dir> .   # rewrites weights.json (needs numpy, fit time only)
+python3 loco.py              # leave-one-case-out check of the pipeline
+```
+
 ## Layout
 
 * `main.py` — the whole entry: features, model walk, ranking, gate, I/O.
 * `weights.json` — fitted ensemble (60 trees) and decision constants.
+* `fit.py` — the fitting script that produced `weights.json`.
+* `loco.py` — leave-one-case-out validation of the pipeline.
 * `.makefun/owner.json` — owner wallet for the entry.
 * `LICENSE` — MIT.

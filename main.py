@@ -2,19 +2,20 @@
 """Undervisited Radar: rank the next Roblox breakout.
 
 Reads one snapshot JSON ({"snapshot_date": ..., "games": [...]}) from
-/input/<id>.in and writes {"ranked": [...]} (at most 10 eligible game ids,
-visits < 25,000) to /output/<id>.out.
+/input/<id>.in and writes {"ranked": [...]} (at most 10 eligible game
+ids, visits < 25,000) to /output/<id>.out.
 
 How it works
 ------------
 A breakout needs visits + 30 days of future visits >= 100,000, so what
-matters is not today's size but the *multiplier*: how many times a game's
-current daily visits its next 30 days will average. The program predicts
-log(multiplier) with a small gradient-boosted tree ensemble (60 depth-3
-trees, fitted offline on the kit's 12 public practice snapshots, whose
-30-day outcomes are known) and turns the prediction into a breakout
-probability with a normal tail: P = 1 - Phi((log(needed) - pred) / sigma).
-Games with P >= 0.15 are listed, likeliest first, at most 10.
+matters is not today's size but the *multiplier*: how many times a
+game's current daily visits its next 30 days will average. The program
+predicts log(multiplier) with a small gradient-boosted tree ensemble
+(60 depth-3 trees, fitted offline on the kit's 12 public practice
+snapshots, whose 30-day outcomes are known; see fit.py) and turns the
+prediction into a breakout probability with a normal tail:
+P = 1 - Phi((log(needed) - pred) / sigma). Games with P >= 0.20 are
+listed, likeliest first, at most 10.
 
 Two things the practice data taught us:
 
@@ -25,7 +26,7 @@ Two things the practice data taught us:
   power, not on raw growth.
 * Some weeks nothing breaks out. When the whole platform drifts down
   (established games' last-7-days visits / first-7-days visits < 0.98)
-  and no game looks strong (sum of P < 2.4 and best P < 0.5), the honest
+  and no game looks strong (sum of P < 2.4 and best P < 0.6), the honest
   answer is an empty list: on a no-breakout week any pick scores 0,
   while an empty list scores 1.
 
@@ -41,7 +42,6 @@ import sys
 TARGET_VISITS = 100000
 ELIGIBLE_BELOW = 25000
 MAX_PICKS = 10
-PROB_THRESHOLD = 0.15
 
 
 # ---------------------------------------------------------------- features
@@ -62,7 +62,8 @@ def _slope_log(values):
 
 
 def game_features(g):
-    """The 38 signals, computed exactly as they were when the model was fit.
+    """The 38 signals, computed exactly as they were when the model was
+    fit (fit.py has the same definitions).
 
     daily_visits is oldest-first. A game released fewer than 14 days ago
     has 0s for the days before its release, so slopes are also computed
@@ -102,6 +103,7 @@ def game_features(g):
     age_nz = n - 1 - nz_idx[0] if nz_idx else 0
 
     log_last3 = math.log1p(last3)
+    is_new = 1.0 if days < 14 else 0.0
     f = {
         "log_last3": log_last3,
         "log_last7": math.log1p(last7),
@@ -113,7 +115,7 @@ def game_features(g):
         "log_fav": math.log(fav + 0.005),
         "sess": sess,
         "log_days": math.log(days),
-        "is_new": 1.0 if days < 14 else 0.0,
+        "is_new": is_new,
         "log_visits": math.log1p(visits),
         "log_headroom": math.log(max(TARGET_VISITS - visits, 1)),
         "spike": math.log(spike),
@@ -134,9 +136,9 @@ def game_features(g):
         "fav_x_last3": fav * log_last3,
         "sess_x_last3": sess * log_last3,
         "slope_x_last3": slope_nz * log_last3,
-        "new_x_slope": (1.0 if days < 14 else 0.0) * slope_nz,
-        "new_x_fav": (1.0 if days < 14 else 0.0) * fav,
-        "new_x_sess": (1.0 if days < 14 else 0.0) * sess,
+        "new_x_slope": is_new * slope_nz,
+        "new_x_fav": is_new * fav,
+        "new_x_sess": is_new * sess,
         "fav2": fav ** 2,
         "sess2": sess ** 2,
         "slope_nz2": slope_nz ** 2,
