@@ -1,0 +1,128 @@
+# Undervisited Radar — make.fun entry
+
+[![make.fun · u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/MiokoTech/undervisited-radar-01/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+[![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/MiokoTech/undervisited-radar-01/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4?utm_source=github&utm_medium=readme&utm_campaign=u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+
+Entry for make.fun's **Undervisited Radar: Rank the Next Roblox Breakout**
+($500 pot): given one snapshot of Roblox games, rank the under-25,000-visit
+games most likely to pass 100,000 visits within the next 30 days.
+
+Sign up for make.fun through my referral link:
+https://make.fun/r/7v6ngb2n
+
+## What it does
+
+`main.py` (Python 3.13, standard library only) reads one snapshot JSON from
+`/input/<id>.in` and writes `{"ranked": [...]}` — at most 10 eligible game
+ids, likeliest first — to `/output/<id>.out`. One run per snapshot, about
+0.1 s, fully deterministic: the same input always writes the same bytes.
+
+## Approach
+
+A breakout is a question about the *multiplier*, not about today's size:
+a game breaks out when its visits plus its next 30 days reach 100,000,
+so what matters is how many times its current daily visits the next 30
+days will average. The program predicts `log(multiplier)` and turns it
+into a breakout probability:
+
+```
+P(breakout) = 1 - Phi((log(needed multiplier) - predicted log multiplier) / sigma)
+```
+
+The predictor is a small gradient-boosted ensemble — 60 depth-3 regression
+trees, learning rate 0.1 — fitted offline on the kit's 12 public practice
+snapshots, whose 30-day outcomes are known. The fitted trees ship as
+plain JSON data in `weights.json` (38 features, 802 nodes, sigma 0.537).
+Games with P >= 0.15 are listed, likeliest first, at most 10.
+
+## Signals
+
+The practice data punished the obvious ideas, so the model leans on
+different ones:
+
+* **Sustained growth, not spikes.** A single big day fades within days;
+  what persists is growth spread over the whole 14 days, especially the
+  log-linear slope over the *nonzero* days (`slope_nz`). New launches
+  have leading zeros, so a naive slope over all 14 days fakes an enormous
+  growth rate for every fresh launch — the nonzero-day slope fixes that.
+* **Staying power.** A game's share of visits that became favorites and
+  its average session length are noisy but real signals of whether a
+  launch keeps compounding or dies after its first days. The model uses
+  them mostly as *interactions* with growth (`fav x slope`,
+  `sess x slope`): fast growth only counts when players actually stay.
+* **Level and headroom.** Recent daily volume (`log_last3`, `log_last7`)
+  sets the base the multiplier acts on, and `log_headroom` measures how
+  far the game still has to go to 100,000.
+* **Shape.** Last-day vs last-3-days level, 3-day slope, log-volatility
+  of the daily series, spike ratio (max day / median day), share of
+  increasing days, and days since the first nonzero day — these separate
+  steady growers from one-day spikes and fading launches.
+
+What does *not* carry signal, and is ignored: names, creators, ids and
+snapshot dates are drawn at random in the simulation.
+
+## The no-breakout gate
+
+Some weeks nothing breaks out, and on those weeks any pick scores 0 while
+an empty list scores 1. The program answers with an empty list when all
+three hold: the platform is drifting down (established 25k+ games' last-7
+days / first-7-days visits < 0.98), the field looks weak (sum of breakout
+probabilities < 2.4), and no single game is convincing (best P < 0.5).
+On the three public no-breakout weeks this fires correctly; on the one
+public normal week whose platform also drifted down (p06, drift 0.923)
+it stays off because that week's field is much stronger.
+
+## Practice results
+
+Scores from the kit's own checker (`node
+examples/reference/checker/pack/main.ts`) on the 13 public examples,
+using the shipped model. The bar is 1.0 for ex1 and 0.4 for p01–p12.
+
+| case | week kind | breakouts | picks | score | bar |
+|------|-----------|-----------|-------|-------|-----|
+| ex1  | brief example | 1 | 1 | 1.00 | pass |
+| p01  | quiet   | 2 | 4 | 0.39 | miss |
+| p02  | quiet   | 2 | 4 | 0.39 | miss |
+| p03  | quiet   | 3 | 4 | 0.64 | pass |
+| p04  | normal  | 5 | 7 | 0.49 | pass |
+| p05  | normal  | 4 | 5 | 0.72 | pass |
+| p06  | normal  | 7 | 7 | 0.76 | pass |
+| p07  | viral   | 15 | 10 | 0.79 | pass |
+| p08  | viral   | 14 | 10 | 0.94 | pass |
+| p09  | viral   | 16 | 10 | 0.76 | pass |
+| p10  | no-breakout | 0 | 0 | 1.00 | pass |
+| p11  | no-breakout | 0 | 0 | 1.00 | pass |
+| p12  | no-breakout | 0 | 0 | 1.00 | pass |
+
+Total 9.87 / 13, 11 of 13 pass their bar. The two misses (p01, p02) are
+quiet weeks where the first pick is a true breakout and the next three
+picks miss: a single correct first pick scores 1.00, four picks with one
+correct first scores 0.39.
+
+Honest generalization estimate: leave-one-case-out validation (a fresh
+model per held-out week, same threshold and gate) gives 7.99 / 12 summed
+score with 11 of 12 passing at 0.4 — the shipped model was fit on all 12
+practice weeks, so its table above is in-sample and a little optimistic.
+The weak spot is quiet weeks (2–3 breakouts): with so few breakouts, one
+wrong pick high in the list costs a lot, and a few games in every snapshot
+are flat at the snapshot and only start rising inside the 30 days, which
+nothing in the data can show.
+
+## How to run it
+
+```sh
+python3 main.py /path/to/<id>.in        # writes <id>.out to $MAKEFUN_OUTPUT_DIR, /output, or ./output
+```
+
+Or the way the grader runs it: one snapshot mounted at `/input/<id>.in`,
+fresh `/output`, `python3 main.py` with no arguments. `weights.json` must
+sit next to `main.py`; if it cannot be read, the program falls back to a
+plain heuristic ranking instead of crashing.
+
+## Layout
+
+* `main.py` — the whole entry: features, model walk, ranking, gate, I/O.
+* `weights.json` — fitted ensemble (60 trees) and decision constants.
+* `.makefun/owner.json` — owner wallet for the entry.
+* `LICENSE` — MIT.
